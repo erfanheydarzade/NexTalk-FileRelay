@@ -30,7 +30,7 @@ func NormalizeOrigin(raw string) (string, error) {
 	}
 
 	host := strings.ToLower(u.Hostname())
-	if host == "" || strings.ContainsAny(host, " \t\r\n") {
+	if host == "" || strings.ContainsAny(host, "* \t\r\n") {
 		return "", fmt.Errorf("invalid host in origin %q", raw)
 	}
 	port := u.Port()
