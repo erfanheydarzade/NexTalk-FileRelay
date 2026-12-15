@@ -43,7 +43,7 @@ func (s *Server) Send(m *protocol.SendMessage, _ int64) ([16]byte, error) {
 func (s *Server) Receive(mailboxID, readSecret []byte, limit int, peek bool, _ int64) ([][]byte, error) {
 	var mid [16]byte
 	copy(mid[:], mailboxID)
-	msgs, _, err := s.store.ReceiveMessages(context.Background(), mid, readSecret, limit, !peek)
+	msgs, _, err := s.store.ReceiveMessages(context.Background(), mid, readSecret, limit, peek)
 	if err != nil {
 		return nil, err
 	}
