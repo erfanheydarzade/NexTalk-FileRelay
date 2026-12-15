@@ -125,3 +125,45 @@ func TestMiddlewareRejectsUnexpectedPreflightHeaders(t *testing.T) {
 		t.Fatalf("status=%d, want 403", w.Code)
 	}
 }
+
+func TestMiddlewareEmptyPolicyAllowsAnyOriginWithoutCredentials(t *testing.T) {
+	called := 0
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		called++
+		w.WriteHeader(http.StatusOK)
+	})
+	h := Middleware(nil, next)
+
+	preflight := httptest.NewRequest(http.MethodOptions, "http://127.0.0.1:8080/fr/v1/register", nil)
+	preflight.Header.Set("Origin", "https://app.example")
+	preflight.Header.Set("Access-Control-Request-Method", "POST")
+	preflight.Header.Set("Access-Control-Request-Headers", "content-type,x-filerelay-schema")
+	preflightW := httptest.NewRecorder()
+	h.ServeHTTP(preflightW, preflight)
+	if preflightW.Code != http.StatusNoContent || called != 0 {
+		t.Fatalf("preflight status=%d next called=%d", preflightW.Code, called)
+	}
+	if got := preflightW.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("preflight allow-origin=%q, want *", got)
+	}
+	if got := strings.ToLower(preflightW.Header().Get("Access-Control-Allow-Headers")); !strings.Contains(got, "x-filerelay-schema") {
+		t.Fatalf("preflight allowed headers %q do not include X-FileRelay-Schema", got)
+	}
+	if got := preflightW.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("credentialed CORS must remain disabled, got %q", got)
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8080/fr/v1/resolve", strings.NewReader("body"))
+	request.Header.Set("Origin", "http://localhost:3000")
+	requestW := httptest.NewRecorder()
+	h.ServeHTTP(requestW, request)
+	if requestW.Code != http.StatusOK || called != 1 {
+		t.Fatalf("request status=%d next called=%d", requestW.Code, called)
+	}
+	if got := requestW.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+		t.Fatalf("request allow-origin=%q, want *", got)
+	}
+	if got := requestW.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+		t.Fatalf("credentialed CORS must remain disabled, got %q", got)
+	}
+}
