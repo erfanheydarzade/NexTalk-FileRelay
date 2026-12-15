@@ -3,7 +3,7 @@ name: Release
 # Releases are created from this workflow only.
 # The workflow validates the selected main commit, checks the Go code and
 # browser (.wasm) extension, builds the
-# GoReleaser artifacts and the .ntx bundles (6 native + 1 browser), creates a
+# GoReleaser artifacts and the .ntx bundles (6 native + 1 browser-host), creates a
 # DRAFT release targeting that exact commit, uploads every asset, then
 # publishes the release.
 #
@@ -383,8 +383,8 @@ jobs:
           diff -r "$WASM_TMP" "$WASM_TMP2"
           echo "WASM build is reproducible."
 
-          OUT="$BRIDGE_DIST/filerelay-wasm_${VERSION}_browser.ntx"
-          cp "$WASM_TMP/filerelay-wasm.ntx" "$OUT"
+          OUT="$BRIDGE_DIST/filerelay_${VERSION}_browser.ntx"
+          cp "$WASM_TMP/filerelay.ntx" "$OUT"
 
           # Package contents are exactly manifest.json + the .wasm entry.
           test -s "$OUT"
@@ -395,11 +395,13 @@ jobs:
 
           unzip -p "$OUT" manifest.json \
             | jq -e --arg version "$VERSION" '
-                .id == "filerelay-wasm"
+                .id == "filerelay"
                 and .version == $version
                 and .api_version == "1"
                 and .entry == "filerelay.wasm"
-                and (.permissions | length) == 0
+                and (.capabilities | index("message") != null)
+                and (.capabilities | index("binary-transfer") != null)
+                and (.permissions | index("network") != null)
               ' >/dev/null
 
           echo "Packaged: $OUT"
@@ -411,7 +413,7 @@ jobs:
 
           cd "$BRIDGE_DIST"
 
-          sha256sum filerelay-bridge_*.ntx filerelay-wasm_*.ntx \
+          sha256sum filerelay-bridge_*.ntx filerelay_*_browser.ntx \
             > filerelay-bridge_checksums.txt
           sha256sum -c filerelay-bridge_checksums.txt
 
@@ -583,7 +585,7 @@ jobs:
             "$BRIDGE_DIST/filerelay-bridge_${V}_darwin_amd64.ntx"
             "$BRIDGE_DIST/filerelay-bridge_${V}_darwin_arm64.ntx"
             "$BRIDGE_DIST/filerelay-bridge_${V}_windows_amd64.ntx"
-            "$BRIDGE_DIST/filerelay-wasm_${V}_browser.ntx"
+            "$BRIDGE_DIST/filerelay_${V}_browser.ntx"
             "$BRIDGE_DIST/filerelay-bridge_checksums.txt"
           )
 
@@ -623,7 +625,7 @@ jobs:
             "filerelay-bridge_${V}_linux_arm64.ntx"
             "filerelay-bridge_${V}_linux_armv7.ntx"
             "filerelay-bridge_${V}_windows_amd64.ntx"
-            "filerelay-wasm_${V}_browser.ntx"
+            "filerelay_${V}_browser.ntx"
             "filerelay-bridge_checksums.txt"
           )
 
