@@ -52,17 +52,27 @@ for (const file of packages) {
     assert.equal(path.basename(file, '.ntx'), manifest.id);
   });
 
-  test(`${file}: ABI-v1 policy (no network, message only, distinct from the native id)`, () => {
-    // WASM ABI v1 has no sockets, fetch, filesystem or transfer ops, so a browser package
-    // must not claim what it cannot do (the native package carries those).
-    assert.deepEqual(manifest.permissions, [], 'browser package cannot hold network/storage permissions');
-    assert.deepEqual(manifest.capabilities, ['message'], 'ABI v1 only implements message');
-    assert.match(manifest.id, /-wasm$/);
-    const ext = fs.readdirSync(transports, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(transports, d.name, 'wasm', 'manifest.json')))
-      .find((d) => JSON.parse(fs.readFileSync(path.join(transports, d.name, 'wasm', 'manifest.json'), 'utf8')).id === manifest.id);
-    assert.ok(ext, 'package has a source directory');
-    const nativeManifest = path.join(transports, ext.name, 'manifest.json');
-    if (fs.existsSync(nativeManifest)) assert.notEqual(JSON.parse(fs.readFileSync(nativeManifest, 'utf8')).id, manifest.id);
+  test(`${file}: browser transport capabilities and host policy`, () => {
+    if (manifest.id === 'filerelay') {
+      // FileRelay is a first-party transport: the NexTalk browser host replaces
+      // the package's ABI-v1 entry with its native HTTP/NanoPack implementation.
+      assert.deepEqual(manifest.permissions, ['network']);
+      assert.deepEqual(manifest.capabilities, ['message', 'binary-transfer']);
+      const ext = path.join(transports, 'filerelay');
+      const nativeManifest = JSON.parse(fs.readFileSync(path.join(ext, 'manifest.json'), 'utf8'));
+      assert.equal(nativeManifest.id, manifest.id);
+    } else {
+      // Third-party ABI-v1 modules have no network, filesystem or file-transfer
+      // imports and therefore remain message-only loopback transports.
+      assert.deepEqual(manifest.permissions, [], 'generic ABI-v1 browser package cannot hold permissions');
+      assert.deepEqual(manifest.capabilities, ['message'], 'generic ABI v1 only implements message');
+      assert.match(manifest.id, /-wasm$/);
+      const ext = fs.readdirSync(transports, { withFileTypes: true }).filter((d) => d.isDirectory() && fs.existsSync(path.join(transports, d.name, 'wasm', 'manifest.json')))
+        .find((d) => JSON.parse(fs.readFileSync(path.join(transports, d.name, 'wasm', 'manifest.json'), 'utf8')).id === manifest.id);
+      assert.ok(ext, 'package has a source directory');
+      const nativeManifest = path.join(transports, ext.name, 'manifest.json');
+      if (fs.existsSync(nativeManifest)) assert.notEqual(JSON.parse(fs.readFileSync(nativeManifest, 'utf8')).id, manifest.id);
+    }
   });
 
   test(`${file}: module is sandboxed and works as a loopback queue`, async () => {
