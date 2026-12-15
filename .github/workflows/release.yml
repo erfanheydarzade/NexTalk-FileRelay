@@ -698,7 +698,7 @@ jobs:
 
           if [[ "${#ATTESTED_ASSETS[@]}" -ne 7 ]]; then
             echo "::error::Expected 7 attested .ntx bundles, found ${#ATTESTED_ASSETS[@]}."
-            printf '  %s\\n' "${ATTESTED_ASSETS[@]}"
+            printf '  %s\n' "${ATTESTED_ASSETS[@]}"
             exit 1
           fi
 
@@ -706,15 +706,14 @@ jobs:
             test -s "$asset"
             echo "Verifying build provenance: $(basename "$asset")"
 
-            gh attestation verify "$asset" \\
-              --repo "$GITHUB_REPOSITORY" \\
-              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \\
-              --source-ref "refs/heads/main" \\
+            gh attestation verify "$asset" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-ref "refs/heads/main" \
               --source-digest "$RELEASE_SHA"
           done
 
           echo "All 7 bundle build provenance attestations verified."
-
       - name: Cleanup draft release after failure
         if: ${{ (failure() || cancelled()) && steps.prepare.outputs.created == 'true' }}
         shell: bash
