@@ -2,11 +2,11 @@
 // the ABI v1 queue module is assembled by ../../tools/wasmasm.mjs.
 //   node build.mjs <outDir>      (transports/build-wasm.mjs calls it this way)
 //
-// What it is: a process-wide FIFO — send() appends, poll() drains, whatever the
-// recipient or mailbox. It runs entirely inside the tab and never contacts a
-// Router or shard: WASM transport ABI v1 gives a module linear memory plus an
-// optional ntx.log import and nothing else (no sockets, no fetch). The native
-// package of this extension (manifest.json next to ../) is what talks to the relay.
+// The generated ABI-v1 WASM entry is a signed package payload. NexTalk's
+// trusted browser host recognizes manifest id "filerelay" and substitutes its
+// built-in FileRelayHTTPTransport, which uses Go net/http (browser Fetch) for
+// the real NanoPack router/shard API, including binary transfer. Do not rely on
+// the FIFO module below for network behavior; ABI v1 has no network imports.
 import fs from 'node:fs';
 import path from 'node:path';
 import { buildQueueModule } from '../../tools/wasmasm.mjs';
