@@ -126,7 +126,6 @@ func TestMiddlewareRejectsUnexpectedPreflightHeaders(t *testing.T) {
 	}
 }
 
-
 func TestMiddlewareEmptyPolicyAllowsAnyOriginWithoutCredentials(t *testing.T) {
 	called := 0
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
