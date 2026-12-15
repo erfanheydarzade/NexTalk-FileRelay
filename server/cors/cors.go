@@ -98,7 +98,7 @@ func setCORSHeaders(w http.ResponseWriter, origin string) {
 	setVaryOrigin(h)
 	h.Set("Access-Control-Allow-Origin", origin)
 	h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+	h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-FileRelay-Schema")
 	h.Set("Access-Control-Max-Age", "600")
 }
 
