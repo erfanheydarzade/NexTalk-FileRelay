@@ -685,13 +685,35 @@ jobs:
           echo "Immutable release verified:"
           jq -r '"\(.url)\nassets=\(.assets | length)\ntarget=\(.targetCommitish)"' <<< "$release_json"
 
-      - name: Verify GitHub release attestation
+      - name: Verify bundle build provenance attestations
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          gh release verify "$TAG" --repo "${GITHUB_REPOSITORY}"
+
+          mapfile -t ATTESTED_ASSETS < <(
+            find "$BRIDGE_DIST" -maxdepth 1 -type f -name '*.ntx' -print | sort
+          )
+
+          if [[ "${#ATTESTED_ASSETS[@]}" -ne 7 ]]; then
+            echo "::error::Expected 7 attested .ntx bundles, found ${#ATTESTED_ASSETS[@]}."
+            printf '  %s\\n' "${ATTESTED_ASSETS[@]}"
+            exit 1
+          fi
+
+          for asset in "${ATTESTED_ASSETS[@]}"; do
+            test -s "$asset"
+            echo "Verifying build provenance: $(basename "$asset")"
+
+            gh attestation verify "$asset" \\
+              --repo "$GITHUB_REPOSITORY" \\
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \\
+              --source-ref "refs/heads/main" \\
+              --source-digest "$RELEASE_SHA"
+          done
+
+          echo "All 7 bundle build provenance attestations verified."
 
       - name: Cleanup draft release after failure
         if: ${{ (failure() || cancelled()) && steps.prepare.outputs.created == 'true' }}
