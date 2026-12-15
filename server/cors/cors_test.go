@@ -137,7 +137,7 @@ func TestMiddlewareEmptyPolicyAllowsAnyOriginWithoutCredentials(t *testing.T) {
 	preflight := httptest.NewRequest(http.MethodOptions, "http://127.0.0.1:8080/fr/v1/register", nil)
 	preflight.Header.Set("Origin", "https://app.example")
 	preflight.Header.Set("Access-Control-Request-Method", "POST")
-	preflight.Header.Set("Access-Control-Request-Headers", "content-type")
+	preflight.Header.Set("Access-Control-Request-Headers", "content-type,x-filerelay-schema")
 	preflightW := httptest.NewRecorder()
 	h.ServeHTTP(preflightW, preflight)
 	if preflightW.Code != http.StatusNoContent || called != 0 {
@@ -145,6 +145,9 @@ func TestMiddlewareEmptyPolicyAllowsAnyOriginWithoutCredentials(t *testing.T) {
 	}
 	if got := preflightW.Header().Get("Access-Control-Allow-Origin"); got != "*" {
 		t.Fatalf("preflight allow-origin=%q, want *", got)
+	}
+	if got := strings.ToLower(preflightW.Header().Get("Access-Control-Allow-Headers")); !strings.Contains(got, "x-filerelay-schema") {
+		t.Fatalf("preflight allowed headers %q do not include X-FileRelay-Schema", got)
 	}
 	if got := preflightW.Header().Get("Access-Control-Allow-Credentials"); got != "" {
 		t.Fatalf("credentialed CORS must remain disabled, got %q", got)
