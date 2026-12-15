@@ -257,11 +257,25 @@ func (b *bridge) bindFor(transferID []byte) (*transferBind, bool) {
 
 // saveBindings persists transfer bindings (0600) for cross-process resume.
 func (x *xferState) saveBindings() {
-	raw, err := json.Marshal(x.transfers)
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	path := filepath.Join(x.dir, "transfers.json")
+	all := map[string]*transferBind{}
+	if raw, err := os.ReadFile(path); err == nil {
+		_ = json.Unmarshal(raw, &all) // merge: keep other processes' transfers
+	}
+	for k, v := range x.transfers {
+		all[k] = v
+	}
+	raw, err := json.Marshal(all)
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(filepath.Join(x.dir, "transfers.json"), raw, 0o600)
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
 
 func (b *bridge) onXferPut(payload []byte) (uint8, []byte) {
@@ -407,7 +421,6 @@ func (b *bridge) onXferComplete(payload []byte) (uint8, []byte) {
 	}
 	ts := uint64(time.Now().UnixMilli())
 	sig := ed25519.Sign(b.courierPriv, protocol.CanonicalXferComplete(p, tid, mhash, ts, nonce))
-	_ = bind
 	body, err := protocol.MarshalTransferComplete(&protocol.TransferComplete{
 		TransferID: req.transferID, ManifestHash: req.manifestHash, MailboxID: nil,
 		SenderPub: pub, Timestamp: ts, Nonce: nonce[:], Signature: sig,
@@ -416,10 +429,7 @@ func (b *bridge) onXferComplete(payload []byte) (uint8, []byte) {
 		return opError, errPayload(errTransport, err.Error())
 	}
 	// Complete is sender-bound server-side; route via the bound shard.
-	b.xfer.mu.Lock()
-	shardURL := b.xfer.transfers[hex.EncodeToString(req.transferID)].ShardURL
-	b.xfer.mu.Unlock()
-	st, raw, err := b.postBinary(joinURL(shardURL, protocol.RouteComplete), protocol.SchemaTransferComplete, body)
+	st, raw, err := b.postBinary(joinURL(bind.ShardURL, protocol.RouteComplete), protocol.SchemaTransferComplete, body)
 	if err != nil || st != 200 {
 		return opError, errPayload(errTransport, xferHTTPError("xfer-complete", st, raw, err))
 	}

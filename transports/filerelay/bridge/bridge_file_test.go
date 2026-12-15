@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -496,4 +497,25 @@ func parseChunk(t *testing.T, body []byte) ([]byte, []byte) {
 		t.Fatalf("bad chunk: %v", m)
 	}
 	return append([]byte(nil), m[1]...), append([]byte(nil), m[2]...)
+}
+
+// Each CLI call is a fresh bridge process; saving one transfer must not
+// erase the bindings other processes already wrote to transfers.json.
+func TestSaveBindingsMerges(t *testing.T) {
+	t.Setenv("NTX_BRIDGE_DIR", t.TempDir())
+	a, b := newXferState(), newXferState()
+	a.transfers["aa"] = &transferBind{MailboxID: make([]byte, 16), ShardURL: "http://x"}
+	a.saveBindings()
+	b.transfers["bb"] = &transferBind{MailboxID: make([]byte, 16), ShardURL: "http://x"}
+	b.saveBindings()
+	br := &bridge{xfer: newXferState()}
+	for _, k := range []string{"aa", "bb"} {
+		if _, ok := br.xfer.transfers[k]; ok {
+			t.Fatalf("fresh state should be empty")
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(br.xfer.dir, "transfers.json"))
+	if err != nil || !bytes.Contains(raw, []byte(`"aa"`)) || !bytes.Contains(raw, []byte(`"bb"`)) {
+		t.Fatalf("binding lost: %s %v", raw, err)
+	}
 }
