@@ -61,7 +61,7 @@ func main() {
 	publicURL := flag.String("public-url", "", "URL clients use to reach this server (default http://<addr>)")
 	secretHex := flag.String("server-secret", "", "SERVER_SECRET as 64 hex chars (generated if empty)")
 	trustProxy := flag.Bool("trust-proxy", false, "use X-Forwarded-For for per-IP rate limits (only behind a trusted reverse proxy)")
-	corsOrigins := flag.String("cors-origins", os.Getenv("FILERELAY_CORS_ORIGINS"), "comma-separated exact browser origins allowed to call the HTTP API (no wildcards)")
+	corsOrigins := flag.String("cors-origins", os.Getenv("FILERELAY_CORS_ORIGINS"), "optional comma-separated exact browser origins; empty allows all origins without credentials")
 	printTemplate := flag.Bool("print-template", false, "print a client config template and exit")
 	printVersion := flag.Bool("version", false, "print version, commit, and build date, then exit")
 	flag.Parse()
@@ -169,9 +169,9 @@ func main() {
 
 	fmt.Fprintf(os.Stderr, "filerelayd listening on %s, clients use %s (router+shard, replication=1)\n", *addr, url)
 	if len(allowedOrigins) == 0 {
-		fmt.Fprintln(os.Stderr, "browser CORS is disabled; set --cors-origins or FILERELAY_CORS_ORIGINS to allow an exact origin")
+		fmt.Fprintln(os.Stderr, "browser CORS: allow all valid origins (Access-Control-Allow-Origin: *, credentials disabled)")
 	} else {
-		fmt.Fprintf(os.Stderr, "browser CORS allowed origins: %s\\n", strings.Join(cors.SortedOrigins(allowedOrigins), ", "))
+		fmt.Fprintf(os.Stderr, "browser CORS exact allowlist: %s\\n", strings.Join(cors.SortedOrigins(allowedOrigins), ", "))
 	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintln(os.Stderr, "serve:", err)
