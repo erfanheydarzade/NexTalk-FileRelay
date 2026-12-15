@@ -370,15 +370,23 @@ func (b *bridge) onPoll(payload []byte) (uint8, []byte) {
 	b.mu.Unlock()
 	limit := int(req.limit)
 	var frames [][]byte
+	var firstErr error
 	for i, mb := range targets {
 		if len(frames) >= limit {
 			break
 		}
 		got, err := b.fetchBatch(mb.shardURL, ids[i], mb.readSecret, limit-len(frames))
 		if err != nil {
-			return opError, marshalError(errTransport, err.Error())
+			fmt.Fprintf(os.Stderr, "bridge: poll mailbox %x: %v\n", ids[i], err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		frames = append(frames, got...)
+	}
+	if len(frames) == 0 && firstErr != nil {
+		return opError, marshalError(errTransport, firstErr.Error())
 	}
 	return opPoll, marshalPollResult(frames)
 }
