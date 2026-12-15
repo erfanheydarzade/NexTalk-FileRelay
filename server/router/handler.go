@@ -18,7 +18,6 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
-	"encoding/hex"
 	"io"
 	"net"
 	"net/http"
@@ -48,6 +47,10 @@ type Config struct {
 	Now               func() int64
 	MaxRegistersPerIP int
 	MaxResolvesPerIP  int
+	// TrustProxy makes per-IP limits use the first X-Forwarded-For entry.
+	// Enable only behind a reverse proxy that sets/overwrites the header;
+	// otherwise clients can spoof it to dodge rate limits.
+	TrustProxy bool
 }
 
 // Handler serves the router binary protocol.
@@ -60,6 +63,7 @@ type Handler struct {
 	now     func() int64
 	maxReg  int
 	maxRes  int
+	trust   bool
 
 	mu     sync.Mutex
 	regRL  map[string]*rlWindow
@@ -86,11 +90,6 @@ func NewHandler(cfg Config) *Handler {
 	if maxRes <= 0 {
 		maxRes = 1200
 	}
-	rep := cfg.ReplicationFactor
-	if rep != 1 {
-		rep = 1 // replication excluded this iteration
-	}
-	_ = rep
 	return &Handler{
 		secret:  append([]byte(nil), cfg.Secret...),
 		shards:  append([]ShardRef(nil), cfg.Shards...),
@@ -100,6 +99,7 @@ func NewHandler(cfg Config) *Handler {
 		now:     now,
 		maxReg:  maxReg,
 		maxRes:  maxRes,
+		trust:   cfg.TrustProxy,
 		regRL:   map[string]*rlWindow{},
 		resRL:   map[string]*rlWindow{},
 		replay:  map[[32]byte]int64{},
@@ -133,9 +133,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		return strings.TrimSpace(strings.Split(fwd, ",")[0])
+func (h *Handler) clientIP(r *http.Request) string {
+	if h.trust {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			return strings.TrimSpace(strings.Split(fwd, ",")[0])
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -144,10 +146,16 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-func (h *Handler) allowRL(mu *sync.Mutex, table map[string]*rlWindow, key string, now int64, max int) bool {
+func (h *Handler) allowRL(table map[string]*rlWindow, key string, now int64, max int) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	_ = mu
+	if len(table) > 10000 { // bound memory: drop expired windows
+		for k, w := range table {
+			if now >= w.resetAt {
+				delete(table, k)
+			}
+		}
+	}
 	w, ok := table[key]
 	if !ok || now >= w.resetAt {
 		table[key] = &rlWindow{count: 1, resetAt: now + 60_000}
@@ -280,7 +288,7 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now()
-	if !h.allowRL(&h.mu, h.regRL, "reg-ip:"+clientIP(r), now, h.maxReg) {
+	if !h.allowRL(h.regRL, "reg-ip:"+h.clientIP(r), now, h.maxReg) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -327,17 +335,11 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrStorageUnavailable, Detail: "rand failed"})
 		return
 	}
-	var sh [32]byte
-	copy(sh[:], secret)
-	_ = hex.EncodeToString
-	sum := sha256.Sum256(secret)
-	var hash [32]byte
-	copy(hash[:], sum[:])
+	hash := sha256.Sum256(secret)
 	if _, err := ref.Store.CreateMailbox(r.Context(), mailboxID, hash); err != nil {
 		writeError(w, protocol.AsProtocolError(err))
 		return
 	}
-	_ = sh
 	resp, err := protocol.MarshalRegisterResponse(&protocol.RegisterResponse{
 		MailboxID:    mailboxID[:],
 		ReadSecret:   secret,
@@ -360,7 +362,7 @@ func (h *Handler) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now()
-	if !h.allowRL(&h.mu, h.resRL, "res-ip:"+clientIP(r), now, h.maxRes) {
+	if !h.allowRL(h.resRL, "res-ip:"+h.clientIP(r), now, h.maxRes) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}

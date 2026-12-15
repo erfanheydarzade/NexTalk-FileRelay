@@ -161,7 +161,9 @@ Everything on the wire is raw NanoPack (`Content-Type: application/x-nanopack`),
 | Flag | Default | Description |
 |---|---|---|
 | `--addr` | `127.0.0.1:8080` | Listen address |
+| `--public-url` | `http://<addr>` | URL clients (and the NexTalk transport) use to reach the server. It is the shard URL handed out at registration, so it is **required** with a wildcard `--addr` (`0.0.0.0`, `:8080`). |
 | `--server-secret` | generated and printed | 64 hex chars. **Keep it stable**: rotating it orphans every mailbox. |
+| `--trust-proxy` | off | Use `X-Forwarded-For` for per-IP rate limits. Only behind a reverse proxy that sets it. |
 | `--print-template` | off | Print `ROUTER_URL` / `SHARD_URL` and exit |
 | `--version` | off | Print version info and exit |
 

@@ -15,8 +15,10 @@ go run ./cmd/filerelayd --addr 127.0.0.1:8080 --server-secret <64hex>
 # Without --server-secret a fresh secret is generated and printed.
 # Save it: rotating SERVER_SECRET orphans every mailbox ID.
 
-# Flags: --addr (default 127.0.0.1:8080), --server-secret (64 hex),
-# --print-template (prints ROUTER_URL/SHARD_URL and exits)
+# Flags: --addr (default 127.0.0.1:8080), --public-url (URL clients use;
+# required with a wildcard --addr like 0.0.0.0), --server-secret (64 hex),
+# --trust-proxy (honour X-Forwarded-For for per-IP limits, only behind a
+# trusted proxy), --print-template (prints ROUTER_URL/SHARD_URL and exits)
 ```
 
 Production multi-shard: construct `router.NewHandler(router.Config{...})`

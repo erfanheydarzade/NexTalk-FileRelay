@@ -52,6 +52,9 @@ type RateLimits struct {
 	ReceivesPerIP  int
 	PutsPerXfer    int
 	PutsPerIP      int
+	// TrustProxy makes per-IP limits use the first X-Forwarded-For entry.
+	// Enable only behind a reverse proxy that sets/overwrites the header.
+	TrustProxy bool
 }
 
 // DefaultRateLimits are production-minded but test-friendly (high).
@@ -85,6 +88,13 @@ func (l *limiter) allow(key string, now int64, max int) bool {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if len(l.buckets) > 10000 { // bound memory: drop expired windows
+		for k, w := range l.buckets {
+			if now >= w.resetAt {
+				delete(l.buckets, k)
+			}
+		}
+	}
 	w, ok := l.buckets[key]
 	if !ok || now >= w.resetAt {
 		l.buckets[key] = &window{count: 1, resetAt: now + 60_000}
@@ -129,10 +139,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.Serv
 
 // --- helpers ---
 
-func clientIP(r *http.Request) string {
-	if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
-		parts := strings.Split(fwd, ",")
-		return strings.TrimSpace(parts[0])
+func (h *Handler) clientIP(r *http.Request) string {
+	if h.limits.TrustProxy {
+		if fwd := r.Header.Get("X-Forwarded-For"); fwd != "" {
+			return strings.TrimSpace(strings.Split(fwd, ",")[0])
+		}
 	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
@@ -327,7 +338,7 @@ func (h *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrReplayDetected, Detail: "replay detected"})
 		return
 	}
-	ip := clientIP(r)
+	ip := h.clientIP(r)
 	if !h.limiter.allow("send-sender:"+hex.EncodeToString(msg.SenderPub), now, h.limits.SendsPerSender) ||
 		!h.limiter.allow("send-target:"+hex.EncodeToString(msg.MailboxID), now, h.limits.SendsPerTarget) ||
 		!h.limiter.allow("send-ip:"+ip, now, h.limits.SendsPerIP) {
@@ -366,7 +377,7 @@ func (h *Handler) handleReceive(w http.ResponseWriter, r *http.Request) {
 		writeError(w, protocol.AsProtocolError(err))
 		return
 	}
-	if !h.limiter.allow("recv-ip:"+clientIP(r), now, h.limits.ReceivesPerIP) {
+	if !h.limiter.allow("recv-ip:"+h.clientIP(r), now, h.limits.ReceivesPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -466,7 +477,7 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !h.limiter.allow("create-sender:"+hex.EncodeToString(req.SenderPub), now, h.limits.SendsPerSender) ||
-		!h.limiter.allow("create-ip:"+clientIP(r), now, h.limits.SendsPerIP) {
+		!h.limiter.allow("create-ip:"+h.clientIP(r), now, h.limits.SendsPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -505,7 +516,7 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) {
 	var tid [16]byte
 	copy(tid[:], req.TransferID)
 	if !h.limiter.allow("put-xfer:"+hex.EncodeToString(req.TransferID), now, h.limits.PutsPerXfer) ||
-		!h.limiter.allow("put-ip:"+clientIP(r), now, h.limits.PutsPerIP) {
+		!h.limiter.allow("put-ip:"+h.clientIP(r), now, h.limits.PutsPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -520,7 +531,6 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) {
 		writeError(w, protocol.AsProtocolError(err))
 		return
 	}
-	_ = subtle.ConstantTimeCompare([]byte{1}, []byte{1})
 	resp, err := protocol.MarshalChunkAck(&protocol.ChunkAck{
 		TransferID:        tid[:],
 		HighestContiguous: rv.HighestContiguous,
@@ -722,6 +732,3 @@ func (h *Handler) handleCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	writeProto(w, protocol.SchemaMessageAckResponse, resp)
 }
-
-// Ensure strings import is used even if IP helper changes.
-var _ = strings.TrimSpace
