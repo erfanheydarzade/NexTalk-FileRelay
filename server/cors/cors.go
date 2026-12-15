@@ -143,7 +143,7 @@ func Middleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 				if header == "" {
 					continue
 				}
-				if header != "content-type" && header != "authorization" {
+				if header != "content-type" && header != "authorization" && header != "x-filerelay-schema" {
 					http.Error(w, "preflight header is not allowed", http.StatusForbidden)
 					return
 				}
