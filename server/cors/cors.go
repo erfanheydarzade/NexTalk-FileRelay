@@ -1,4 +1,4 @@
-// Package cors provides exact-origin CORS policy for browser clients.
+// Package cors provides browser CORS policy for FileRelay HTTP clients.
 package cors
 
 import (
@@ -55,7 +55,7 @@ func NormalizeOrigin(raw string) (string, error) {
 }
 
 // ParseOrigins parses a comma-separated exact-origin allowlist. An empty
-// value deliberately disables cross-origin browser access.
+// value selects wildcard access for browser clients. An explicit value remains an exact-origin allowlist.
 func ParseOrigins(raw string) (map[string]struct{}, error) {
 	out := make(map[string]struct{})
 	for _, item := range strings.Split(raw, ",") {
@@ -102,9 +102,11 @@ func setCORSHeaders(w http.ResponseWriter, origin string) {
 	h.Set("Access-Control-Max-Age", "600")
 }
 
-// Middleware applies an exact-origin allowlist. Requests without an Origin
-// header (curl, native clients, server-to-server traffic) are left untouched.
-// Disallowed browser origins are rejected before reaching the API handlers.
+// Middleware applies an exact-origin allowlist when configured. With an empty
+// allowlist it emits Access-Control-Allow-Origin: * for any valid HTTP(S)
+// origin. It never enables credentialed CORS; FileRelay authenticates operations
+// with signed protocol messages and explicit mailbox secrets, not browser cookies.
+// Requests without an Origin header are left untouched.
 func Middleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 	policy := make(map[string]struct{}, len(allowed))
 	for origin := range allowed {
@@ -121,9 +123,13 @@ func Middleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 			http.Error(w, "invalid Origin header", http.StatusForbidden)
 			return
 		}
-		if _, ok := policy[origin]; !ok {
-			http.Error(w, "browser origin is not allowed", http.StatusForbidden)
-			return
+		allowOrigin := "*"
+		if len(policy) != 0 {
+			if _, ok := policy[origin]; !ok {
+				http.Error(w, "browser origin is not allowed", http.StatusForbidden)
+				return
+			}
+			allowOrigin = origin
 		}
 
 		if r.Method == http.MethodOptions {
@@ -142,7 +148,7 @@ func Middleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 					return
 				}
 			}
-			setCORSHeaders(w, origin)
+			setCORSHeaders(w, allowOrigin)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
