@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/erfanheydarzade/NexTalk-FileRelay/internal/buildinfo"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/cors"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/router"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/shard"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/storage"
@@ -60,6 +61,7 @@ func main() {
 	publicURL := flag.String("public-url", "", "URL clients use to reach this server (default http://<addr>)")
 	secretHex := flag.String("server-secret", "", "SERVER_SECRET as 64 hex chars (generated if empty)")
 	trustProxy := flag.Bool("trust-proxy", false, "use X-Forwarded-For for per-IP rate limits (only behind a trusted reverse proxy)")
+	corsOrigins := flag.String("cors-origins", os.Getenv("FILERELAY_CORS_ORIGINS"), "comma-separated exact browser origins allowed to call the HTTP API (no wildcards)")
 	printTemplate := flag.Bool("print-template", false, "print a client config template and exit")
 	printVersion := flag.Bool("version", false, "print version, commit, and build date, then exit")
 	flag.Parse()
@@ -77,6 +79,12 @@ func main() {
 	if *printTemplate {
 		fmt.Printf("ROUTER_URL=%s\nSHARD_URL=%s\n", url, url)
 		return
+	}
+
+	allowedOrigins, err := cors.ParseOrigins(*corsOrigins)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "CORS origins:", err)
+		os.Exit(2)
 	}
 
 	var secret []byte
@@ -146,7 +154,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           mux,
+		Handler:           cors.Middleware(allowedOrigins, mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -160,6 +168,11 @@ func main() {
 	}()
 
 	fmt.Fprintf(os.Stderr, "filerelayd listening on %s, clients use %s (router+shard, replication=1)\n", *addr, url)
+	if len(allowedOrigins) == 0 {
+		fmt.Fprintln(os.Stderr, "browser CORS is disabled; set --cors-origins or FILERELAY_CORS_ORIGINS to allow an exact origin")
+	} else {
+		fmt.Fprintf(os.Stderr, "browser CORS allowed origins: %s\\n", strings.Join(cors.SortedOrigins(allowedOrigins), ", "))
+	}
 	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 		fmt.Fprintln(os.Stderr, "serve:", err)
 		os.Exit(1)
