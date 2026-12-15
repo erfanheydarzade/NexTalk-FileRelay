@@ -153,7 +153,7 @@ func Middleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 			return
 		}
 
-		setCORSHeaders(w, origin)
+		setCORSHeaders(w, allowOrigin)
 		next.ServeHTTP(w, r)
 	})
 }
