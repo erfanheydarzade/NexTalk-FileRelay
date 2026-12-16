@@ -147,7 +147,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          node --test test/wasm-package.test.mjs
+          node --test test/wasm-package.test.mjs test/registry.test.mjs
 
       - name: WASM extension - build twice and require byte-identical output
         working-directory: transports
@@ -424,6 +424,51 @@ jobs:
           echo "==> Bundle checksums:"
           cat filerelay-bridge_checksums.txt
 
+      - name: Build and sign the easy-install descriptor
+        # Publishes extension.json (+ .sig) so `nextalk transport install
+        # filerelay` works. Requires NTXREG_SIGNING_KEY (base64 ed25519 private
+        # key from `nextalk registry keygen`). Without it the release still
+        # ships; easy install then answers "publisher not trusted".
+        working-directory: transports
+        shell: bash
+        env:
+          NTXREG_SIGNING_KEY: ${{ secrets.NTXREG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+
+          if [[ -z "$NTXREG_SIGNING_KEY" ]]; then
+            echo "::warning::NTXREG_SIGNING_KEY is not set; skipping the easy-install descriptor. See registry/README.md."
+            # shellcheck disable=SC2129
+            exit 0
+          fi
+
+          VERSION="${TAG#v}"
+          node tools/registry.mjs build \
+            --id filerelay \
+            --version "$VERSION" \
+            --publisher nextalk \
+            --dist "$BRIDGE_DIST" \
+            --url-base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/" \
+            --out "$BRIDGE_DIST/extension.json"
+
+          umask 077
+          KEY_FILE="$RUNNER_TEMP/ntxreg-signing.key"
+          printf '%s' "$NTXREG_SIGNING_KEY" > "$KEY_FILE"
+          node tools/registry.mjs sign --key-file "$KEY_FILE" "$BRIDGE_DIST/extension.json"
+          rm -f "$KEY_FILE"
+
+          # Refuse to publish a descriptor that does not verify against the
+          # public key this repository advertises.
+          PUB="$(jq -r '.publishers[] | select(.id == "nextalk") | .keys[0].public_key // empty' ../registry/publishers.json)"
+          if [[ -z "$PUB" ]]; then
+            echo "::error::registry/publishers.json has no public key for publisher nextalk; add it before signing releases."
+            exit 1
+          fi
+          node tools/registry.mjs verify --descriptor "$BRIDGE_DIST/extension.json" --key "$PUB"
+
+          test -s "$BRIDGE_DIST/extension.json"
+          test -s "$BRIDGE_DIST/extension.json.sig"
+
       - name: Final source sanity check
         shell: bash
         run: |
@@ -588,6 +633,10 @@ jobs:
             "$BRIDGE_DIST/filerelay_${V}_browser.ntx"
             "$BRIDGE_DIST/filerelay-bridge_checksums.txt"
           )
+
+          if [[ -f "$BRIDGE_DIST/extension.json" ]]; then
+            assets+=("$BRIDGE_DIST/extension.json" "$BRIDGE_DIST/extension.json.sig")
+          fi
 
           for asset in "${assets[@]}"; do
             test -s "$asset"
