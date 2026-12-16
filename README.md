@@ -25,6 +25,8 @@ You don't have to compile anything to use FileRelay from NexTalk. The [**Release
 
 ```bash
 nextalk transport install <path-to-downloaded>.ntx --enable
+# …or install by name from the signed release descriptor:
+nextalk transport install filerelay --enable
 ```
 
 The **server** (`filerelayd`) is separate from the transport. Build it from source as below unless the release also lists a `filerelayd` binary for your platform.

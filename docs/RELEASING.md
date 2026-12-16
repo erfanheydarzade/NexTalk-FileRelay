@@ -48,6 +48,25 @@ goreleaser release --snapshot --clean
 
 This builds into `./dist/` and prints artifacts but does NOT push tags or publish releases.
 
+## Easy-install descriptor
+
+Each release also publishes `extension.json` and `extension.json.sig`, the
+signed install descriptor behind `nextalk transport install filerelay`.
+The release workflow builds it from the finished `.ntx` bundles (so it can
+never describe a package it did not build) and signs it with the
+`NTXREG_SIGNING_KEY` repository secret.
+
+To enable it:
+
+1. `nextalk registry keygen nextalk --out ~/keys` (keep the private key offline).
+2. Put the base64 private key in the `NTXREG_SIGNING_KEY` repository secret.
+3. Put the base64 **public** key in `registry/publishers.json` and commit it.
+4. Cut a release. The workflow refuses to publish a descriptor that does not
+   verify against the public key in `registry/publishers.json`.
+
+Until the secret exists the workflow skips the descriptor with a warning and
+the release is otherwise unchanged.
+
 ## What Gets Published
 
 Each release produces:
