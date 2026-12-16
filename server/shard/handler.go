@@ -41,6 +41,7 @@ import (
 	"time"
 
 	"github.com/erfanheydarzade/NexTalk-FileRelay/protocol"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/limits"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/storage"
 )
 
@@ -109,6 +110,9 @@ func (l *limiter) allow(key string, now int64, max int) bool {
 
 // Handler serves the shard binary protocol.
 type Handler struct {
+	// Dynamic, when set, overrides limits live. Set before serving.
+	Dynamic func() limits.Set
+
 	store   storage.Store
 	now     func() int64
 	limits  RateLimits
@@ -136,6 +140,21 @@ func NewHandler(store storage.Store, now func() int64, limits RateLimits) *Handl
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) { h.mux.ServeHTTP(w, r) }
+
+// current returns the limits in force for one request.
+func (h *Handler) current() (limits.Limits, RateLimits) {
+	if h.Dynamic == nil {
+		return limits.Defaults().Limits, h.limits
+	}
+	s := h.Dynamic()
+	r := s.Rates
+	return s.Limits, RateLimits{SendsPerSender: r.SendsPerSender, SendsPerTarget: r.SendsPerTarget, SendsPerIP: r.SendsPerIP,
+		ReceivesPerIP: r.ReceivesPerIP, PutsPerXfer: r.PutsPerXfer, PutsPerIP: r.PutsPerIP, TrustProxy: h.limits.TrustProxy}
+}
+
+func tooLarge(what string) *protocol.ProtocolError {
+	return &protocol.ProtocolError{Code: protocol.ErrQuotaExceeded, Detail: what + " exceeds server limit"}
+}
 
 // --- helpers ---
 
@@ -338,10 +357,15 @@ func (h *Handler) handleSend(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrReplayDetected, Detail: "replay detected"})
 		return
 	}
+	lim, rates := h.current()
+	if len(msg.Envelope) > lim.MaxMessageBytes {
+		writeError(w, tooLarge("message"))
+		return
+	}
 	ip := h.clientIP(r)
-	if !h.limiter.allow("send-sender:"+hex.EncodeToString(msg.SenderPub), now, h.limits.SendsPerSender) ||
-		!h.limiter.allow("send-target:"+hex.EncodeToString(msg.MailboxID), now, h.limits.SendsPerTarget) ||
-		!h.limiter.allow("send-ip:"+ip, now, h.limits.SendsPerIP) {
+	if !h.limiter.allow("send-sender:"+hex.EncodeToString(msg.SenderPub), now, rates.SendsPerSender) ||
+		!h.limiter.allow("send-target:"+hex.EncodeToString(msg.MailboxID), now, rates.SendsPerTarget) ||
+		!h.limiter.allow("send-ip:"+ip, now, rates.SendsPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -377,7 +401,8 @@ func (h *Handler) handleReceive(w http.ResponseWriter, r *http.Request) {
 		writeError(w, protocol.AsProtocolError(err))
 		return
 	}
-	if !h.limiter.allow("recv-ip:"+h.clientIP(r), now, h.limits.ReceivesPerIP) {
+	_, rates := h.current()
+	if !h.limiter.allow("recv-ip:"+h.clientIP(r), now, rates.ReceivesPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -476,8 +501,13 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrReplayDetected, Detail: "replay detected"})
 		return
 	}
-	if !h.limiter.allow("create-sender:"+hex.EncodeToString(req.SenderPub), now, h.limits.SendsPerSender) ||
-		!h.limiter.allow("create-ip:"+h.clientIP(r), now, h.limits.SendsPerIP) {
+	lim, rates := h.current()
+	if req.TotalSize > uint64(lim.MaxFileBytes) || int(req.ChunkSize) > lim.MaxChunkBytes {
+		writeError(w, tooLarge("file or chunk size"))
+		return
+	}
+	if !h.limiter.allow("create-sender:"+hex.EncodeToString(req.SenderPub), now, rates.SendsPerSender) ||
+		!h.limiter.allow("create-ip:"+h.clientIP(r), now, rates.SendsPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -515,8 +545,13 @@ func (h *Handler) handlePut(w http.ResponseWriter, r *http.Request) {
 	}
 	var tid [16]byte
 	copy(tid[:], req.TransferID)
-	if !h.limiter.allow("put-xfer:"+hex.EncodeToString(req.TransferID), now, h.limits.PutsPerXfer) ||
-		!h.limiter.allow("put-ip:"+h.clientIP(r), now, h.limits.PutsPerIP) {
+	lim, rates := h.current()
+	if len(req.Payload) > lim.MaxChunkBytes {
+		writeError(w, tooLarge("chunk"))
+		return
+	}
+	if !h.limiter.allow("put-xfer:"+hex.EncodeToString(req.TransferID), now, rates.PutsPerXfer) ||
+		!h.limiter.allow("put-ip:"+h.clientIP(r), now, rates.PutsPerIP) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}

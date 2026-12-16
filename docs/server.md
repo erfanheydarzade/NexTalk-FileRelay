@@ -128,3 +128,27 @@ never trusted.
 Rate limits (fixed 60 s windows, `shard.DefaultRateLimits`): sends 600/sender,
 600/target, 1200/IP; receives 1200/IP; puts 2000/transfer, 4000/IP.
 Failures return `16 rate_limited` with `retry_after_s`.
+
+## Configuration file and admin panel
+
+The first start creates `filerelayd/config.json` (mode 0600) in the per-user config
+directory: `~/.config` on Linux, `~/Library/Application Support` on macOS, `%AppData%`
+on Windows. Override with `--config <path>` (required for services without a home
+directory). It holds `server_secret`, `admin_key`, `admin_addr` and the limits, so back
+it up. `--server-secret` still overrides the stored secret. **Upgrading a relay that was
+started with `--server-secret`: keep passing it, or put it into the file.**
+
+The admin panel listens on `127.0.0.1:8787` only (`--admin-addr off` disables it). There
+is no password: the server prints a one-time link at startup, and
+`filerelayd admin-link [--config <path>]` prints a new one. Links expire after 10 minutes.
+From another machine, tunnel first: `ssh -L 8787:127.0.0.1:8787 user@server`.
+
+Saved limits apply immediately. Lowering them never deletes data already stored.
+Message, chunk and file size can only be lowered below the protocol ceilings.
+
+### Limit discovery
+
+Every `/fr/v1/*` response carries `X-FileRelay-Limits-Hash`. When the request's
+`X-FileRelay-Limits` header is missing or differs, the response also carries
+`X-FileRelay-Limits` with the limits as JSON. Clients send the header only after a
+relay has advertised a hash, which keeps them compatible with older relays.

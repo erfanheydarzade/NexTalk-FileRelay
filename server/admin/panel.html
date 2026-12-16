@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileRelay admin</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f4;--fg:#16242c;--mut:#5a6d78;--line:#c7d2d8;--field:#fff;--acc:#0b6e78;--on:#fff;--err:#a92f24}
+@media(prefers-color-scheme:dark){:root{--bg:#101a20;--fg:#dfe9ee;--mut:#90a5b0;--line:#2b3b44;--field:#17242c;--acc:#5cc2cb;--on:#06191c;--err:#ff9b90}}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:32px 20px 96px}
+h1{font-size:24px;margin:0 0 4px}h2{font-size:16px;margin:32px 0 0;padding-bottom:8px;border-bottom:2px solid var(--fg)}
+p{color:var(--mut);margin:4px 0}
+label{display:grid;grid-template-columns:1fr 130px 76px;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+small{display:block;color:var(--mut)}
+input{font:inherit;width:100%;box-sizing:border-box;padding:6px 8px;background:var(--field);color:var(--fg);border:1px solid var(--line);border-radius:4px;text-align:right}
+button{font:inherit;padding:9px 18px;border:0;border-radius:4px;background:var(--acc);color:var(--on);cursor:pointer}
+footer{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--line);padding:12px 20px;display:flex;gap:16px;justify-content:center;align-items:center}
+.err{color:var(--err)}
+@media(max-width:480px){label{grid-template-columns:1fr 100px 52px}}
+</style>
+</head>
+<body>
+<main>
+<h1>FileRelay limits</h1>
+<p>Saved changes apply to the next request. Clients pick them up automatically.</p>
+<form id="f" hidden></form>
+<p id="gate">Loading…</p>
+</main>
+<footer id="bar" hidden><span id="msg" role="status"></span><button form="f">Save changes</button></footer>
+<script>
+const $=id=>document.getElementById(id), KB=1024, MB=KB*KB;
+// [section, key, label, unit, factor, hint]
+const F=[
+["limits","max_message_bytes","Largest message","KiB",KB,"32 at most"],
+["limits","max_chunk_bytes","Largest chunk","KiB",KB,"64 at most"],
+["limits","max_file_bytes","Largest file","MiB",MB,"1024 at most; the mailbox storage quota also applies"],
+["limits","max_mailbox_bytes","Storage per mailbox","MiB",MB,"Held in memory; size it to the server’s RAM"],
+["limits","max_queued_messages","Queued messages per mailbox","",1],
+["limits","max_active_transfers","Active transfers per mailbox","",1],
+["limits","message_ttl_seconds","Keep messages","hours",3600],
+["limits","upload_ttl_seconds","Keep unfinished uploads","hours",3600,"168 at most"],
+["limits","file_ttl_seconds","Keep completed files","hours",3600],
+["rates_per_minute","sends_per_sender","Sends per sender","/min",1],
+["rates_per_minute","sends_per_target","Sends per recipient","/min",1],
+["rates_per_minute","sends_per_ip","Sends per IP","/min",1],
+["rates_per_minute","receives_per_ip","Receives per IP","/min",1],
+["rates_per_minute","puts_per_transfer","Chunk uploads per transfer","/min",1],
+["rates_per_minute","puts_per_ip","Chunk uploads per IP","/min",1],
+["rates_per_minute","registers_per_ip","Registrations per IP","/min",1],
+["rates_per_minute","resolves_per_ip","Lookups per IP","/min",1]];
+let section="";
+for(const [s,k,name,unit,factor,hint] of F){
+  if(s!==section){section=s;const h=document.createElement("h2");h.textContent=s==="limits"?"Size and retention":"Rate limits";$("f").append(h)}
+  const l=document.createElement("label");
+  l.innerHTML=`<span>${name}<small>${hint||""}</small></span><input id="${k}" type="number" min="0" step="any" required><span>${unit}</span>`;
+  $("f").append(l);
+}
+function say(t,bad){$("msg").textContent=t;$("msg").className=bad?"err":""}
+function fill(d){for(const [s,k,,,factor] of F){$(k).value=+(d.current[s][k]/factor).toFixed(4);$(k).title="Default: "+d.defaults[s][k]/factor}}
+const post=(u,b)=>fetch(u,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+function gate(){$("f").hidden=$("bar").hidden=true;$("gate").hidden=false;$("gate").textContent="Sign-in needed. On the server, run “filerelayd admin-link” and open the link it prints."}
+async function start(){
+  const token=new URLSearchParams(location.hash.slice(1)).get("t");
+  if(token){history.replaceState(null,"","/");await post("/api/login",{token})}
+  const r=await fetch("/api/settings");
+  if(!r.ok)return gate();
+  fill(await r.json());$("f").hidden=$("bar").hidden=false;$("gate").hidden=true;
+}
+$("f").onsubmit=async e=>{
+  e.preventDefault();
+  const body={limits:{},rates_per_minute:{}};
+  for(const [s,k,,,factor] of F)body[s][k]=Math.round($(k).value*factor);
+  try{
+    const r=await post("/api/settings",body);
+    if(r.status===401)return gate();
+    if(!r.ok)return say(await r.text(),true);
+    fill(await r.json());say("Saved");
+  }catch{say("Server unreachable. Check that filerelayd is running.",true)}
+};
+addEventListener("hashchange",start);
+start();
+</script>
+</body>
+</html>

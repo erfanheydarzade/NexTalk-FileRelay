@@ -51,6 +51,7 @@ type bridge struct {
 	routerURL   string // default from initialize config
 	http        *http.Client
 	xfer        *xferState
+	limits      limitsCache
 }
 
 type bridgeConfig struct {
@@ -306,6 +307,9 @@ func (b *bridge) onSend(payload []byte) (uint8, []byte) {
 		}
 		mailboxID, shardURL = mid, shard
 	}
+	if l, ok := b.limits.get(shardURL); ok && len(req.frame) > l.MaxMessageBytes {
+		return opError, marshalError(errTransport, fmt.Sprintf("frame exceeds relay message limit (%d bytes)", l.MaxMessageBytes))
+	}
 	if err := b.postMessage(shardURL, mailboxID, req.frame); err != nil {
 		return opError, marshalError(errTransport, err.Error())
 	}
@@ -421,11 +425,13 @@ func (b *bridge) postBinary(url string, schema byte, body []byte) (int, []byte, 
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", protocol.ContentType)
+	b.limits.annotate(req)
 	res, err := b.http.Do(req)
 	if err != nil {
 		return 0, nil, err
 	}
 	defer res.Body.Close()
+	b.limits.learn(req, res)
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 2<<20))
 	_ = schema
 	return res.StatusCode, raw, nil

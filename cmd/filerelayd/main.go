@@ -8,11 +8,12 @@
 //	filerelayd --addr 127.0.0.1:8080 [--server-secret <64-hex>]
 //	filerelayd --addr 0.0.0.0:8080 --public-url https://relay.example.com
 //	filerelayd --addr 127.0.0.1:8080 --print-template
+//	filerelayd admin-link
 //	filerelayd --version
 //
-// Without --server-secret a fresh secret is generated and printed (save it:
-// rotating it orphans every mailbox). Router signing keys are generated
-// ephemerally at boot and published in the routing table.
+// The first start creates a config file holding SERVER_SECRET (rotating it
+// orphans every mailbox), the admin key and the limits. Router signing keys
+// are generated ephemerally at boot and published in the routing table.
 //
 // The shard URL the router hands to clients (and thus to the NexTalk
 // transport) is --public-url, or http://<addr> when --addr is a concrete
@@ -35,7 +36,10 @@ import (
 	"time"
 
 	"github.com/erfanheydarzade/NexTalk-FileRelay/internal/buildinfo"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/admin"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/config"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/cors"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/limits"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/router"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/shard"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/storage"
@@ -56,10 +60,45 @@ func baseURL(addr, publicURL string) (string, error) {
 	return "http://" + addr, nil
 }
 
+// adminLink prints a fresh one-time login link for the panel.
+func adminLink(args []string) error {
+	fs := flag.NewFlagSet("admin-link", flag.ExitOnError)
+	path := fs.String("config", "", "config file (default: per-user config directory)")
+	addr := fs.String("admin-addr", "", "admin address, if overridden on the server")
+	_ = fs.Parse(args)
+	var err error
+	if *path == "" {
+		if *path, err = config.DefaultPath(); err != nil {
+			return err
+		}
+	}
+	cfg, err := config.Load(*path)
+	if err != nil {
+		return err
+	}
+	if *addr == "" {
+		*addr = cfg.AdminAddr
+	}
+	if err := admin.CheckAddr(*addr); err != nil {
+		return err
+	}
+	fmt.Println(admin.LoginLink(*addr, cfg.AdminKey, time.Now()))
+	return nil
+}
+
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "admin-link" {
+		if err := adminLink(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "admin-link:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	addr := flag.String("addr", "127.0.0.1:8080", "listen address")
 	publicURL := flag.String("public-url", "", "URL clients use to reach this server (default http://<addr>)")
-	secretHex := flag.String("server-secret", "", "SERVER_SECRET as 64 hex chars (generated if empty)")
+	secretHex := flag.String("server-secret", "", "SERVER_SECRET as 64 hex chars (default: from the config file)")
+	configPath := flag.String("config", "", "config file, created on first start (default: per-user config directory)")
+	adminAddr := flag.String("admin-addr", "", "loopback address of the admin panel, or \"off\" (default: from the config file)")
 	trustProxy := flag.Bool("trust-proxy", false, "use X-Forwarded-For for per-IP rate limits (only behind a trusted reverse proxy)")
 	corsOrigins := flag.String("cors-origins", os.Getenv("FILERELAY_CORS_ORIGINS"), "optional comma-separated exact browser origins; empty allows all origins without credentials")
 	printTemplate := flag.Bool("print-template", false, "print a client config template and exit")
@@ -87,21 +126,34 @@ func main() {
 		os.Exit(2)
 	}
 
-	var secret []byte
-	if *secretHex == "" {
-		secret = make([]byte, 32)
-		if _, err := rand.Read(secret); err != nil {
-			fmt.Fprintln(os.Stderr, "rand:", err)
-			os.Exit(1)
-		}
-		fmt.Fprintf(os.Stderr, "generated SERVER_SECRET (save it!): %x\n", secret)
-	} else {
-		var err error
-		secret, err = hex.DecodeString(*secretHex)
-		if err != nil || len(secret) != 32 {
-			fmt.Fprintln(os.Stderr, "server-secret must be 64 hex chars")
+	if *configPath == "" {
+		if *configPath, err = config.DefaultPath(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
 			os.Exit(2)
 		}
+	}
+	cfg, created, err := config.LoadOrCreate(*configPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		os.Exit(2)
+	}
+	if created {
+		fmt.Fprintln(os.Stderr, "created config (back it up: it holds SERVER_SECRET):", *configPath)
+	} else {
+		fmt.Fprintln(os.Stderr, "config:", *configPath)
+	}
+	if *secretHex == "" {
+		*secretHex = cfg.ServerSecret
+	}
+	secret, err := hex.DecodeString(*secretHex)
+	if err != nil || len(secret) != 32 {
+		fmt.Fprintln(os.Stderr, "server-secret must be 64 hex chars")
+		os.Exit(2)
+	}
+	holder, err := limits.NewHolder(cfg.Set)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "config:", err)
+		os.Exit(2)
 	}
 
 	rpub, rpriv, err := ed25519.GenerateKey(rand.Reader)
@@ -113,6 +165,7 @@ func main() {
 	copy(rpubArr[:], rpub)
 
 	store := storage.NewMemStore()
+	store.Limits = holder.Get
 	routerH := router.NewHandler(router.Config{
 		Secret:     secret,
 		Shards:     []router.ShardRef{{URL: url, Store: store}},
@@ -120,10 +173,12 @@ func main() {
 		RouterPub:  rpubArr,
 		RouterPriv: rpriv,
 		TrustProxy: *trustProxy,
+		Dynamic:    holder.Get,
 	})
-	limits := shard.DefaultRateLimits()
-	limits.TrustProxy = *trustProxy
-	shardH := shard.NewHandler(store, nil, limits)
+	rateLimits := shard.DefaultRateLimits()
+	rateLimits.TrustProxy = *trustProxy
+	shardH := shard.NewHandler(store, nil, rateLimits)
+	shardH.Dynamic = holder.Get
 
 	mux := http.NewServeMux()
 	mux.Handle("/fr/v1/register", routerH)
@@ -154,12 +209,35 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           cors.Middleware(allowedOrigins, mux),
+		Handler:           cors.Middleware(allowedOrigins, holder.Middleware(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
+	if *adminAddr == "" {
+		*adminAddr = cfg.AdminAddr
+	}
+	if *adminAddr != "off" {
+		if err := admin.CheckAddr(*adminAddr); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		panel := admin.New(cfg.AdminKey, holder, func(set limits.Set) error {
+			cfg.Set = set
+			return config.Save(*configPath, cfg)
+		})
+		// A busy port disables the panel but not the relay.
+		if ln, err := net.Listen("tcp", *adminAddr); err != nil {
+			fmt.Fprintln(os.Stderr, "admin panel disabled:", err)
+		} else {
+			adminSrv := &http.Server{Handler: panel, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second, WriteTimeout: 30 * time.Second}
+			defer adminSrv.Close()
+			go func() { _ = adminSrv.Serve(ln) }()
+			fmt.Fprintln(os.Stderr, "admin panel (one-time link, 10 min):", admin.LoginLink(*adminAddr, cfg.AdminKey, time.Now()))
+		}
+	}
+
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

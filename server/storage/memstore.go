@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/erfanheydarzade/NexTalk-FileRelay/protocol"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/limits"
 )
 
 type mailboxData struct {
@@ -43,6 +44,9 @@ type transferData struct {
 
 // MemStore is a reference Store. Zero value is unusable; use NewMemStore.
 type MemStore struct {
+	// Limits, when set, supplies live operator limits. Set before serving.
+	Limits func() limits.Set
+
 	mu        sync.Mutex
 	mailboxes map[[16]byte]*mailboxData
 	transfers map[[16]byte]*transferData
@@ -55,6 +59,14 @@ type MemStore struct {
 }
 
 // NewMemStore returns an empty store with wall clock + CSPRNG IDs.
+// limits returns the operator's limits, or the defaults when unconfigured.
+func (s *MemStore) limits() limits.Limits {
+	if s.Limits != nil {
+		return s.Limits().Limits
+	}
+	return limits.Defaults().Limits
+}
+
 func NewMemStore() *MemStore {
 	return &MemStore{
 		mailboxes: map[[16]byte]*mailboxData{},
@@ -179,10 +191,10 @@ func (s *MemStore) SendMessage(_ context.Context, msg *protocol.SendMessage) ([1
 		return [16]byte{}, 0, &protocol.ProtocolError{Code: protocol.ErrMailboxNotFound, Detail: "mailbox not found"}
 	}
 	s.pruneMessagesLocked(mb, now)
-	if len(mb.messages) >= protocol.MaxQueuedMessages {
+	if len(mb.messages) >= s.limits().MaxQueuedMessages {
 		return [16]byte{}, 0, &protocol.ProtocolError{Code: protocol.ErrQuotaExceeded, Detail: "mailbox full"}
 	}
-	if mb.storedBytes+int64(len(msg.Envelope)) > protocol.MaxStoredBytesPerMailbox {
+	if mb.storedBytes+int64(len(msg.Envelope)) > s.limits().MaxMailboxBytes {
 		return [16]byte{}, 0, &protocol.ProtocolError{Code: protocol.ErrQuotaExceeded, Detail: "mailbox byte quota"}
 	}
 	id := s.NewID()
@@ -191,7 +203,7 @@ func (s *MemStore) SendMessage(_ context.Context, msg *protocol.SendMessage) ([1
 		Envelope:   append([]byte(nil), msg.Envelope...),
 		SenderPub:  append([]byte(nil), msg.SenderPub...),
 		EnqueuedAt: now,
-		ExpiresAt:  now + protocol.MsgTTLSeconds*1000,
+		ExpiresAt:  now + s.limits().MessageTTLSeconds*1000,
 	})
 	mb.storedBytes += int64(len(msg.Envelope))
 	mb.expiresAt = now + protocol.MailboxTTLSeconds*1000
@@ -337,10 +349,10 @@ func (s *MemStore) CreateTransfer(_ context.Context, t *protocol.TransferCreate)
 		if _, ok := s.getMailboxLocked(mid, now); !ok {
 			return [16]byte{}, nil, 0, &protocol.ProtocolError{Code: protocol.ErrMailboxNotFound, Detail: "mailbox not found"}
 		}
-		if s.activeTransfersLocked(mid, now) >= protocol.MaxActiveTransfersPerMailbox {
+		if s.activeTransfersLocked(mid, now) >= s.limits().MaxActiveTransfers {
 			return [16]byte{}, nil, 0, &protocol.ProtocolError{Code: protocol.ErrQuotaExceeded, Detail: "too many active transfers"}
 		}
-		if s.mailboxStoredBytesLocked(mid)+int64(t.TotalSize) > protocol.MaxStoredBytesPerMailbox {
+		if s.mailboxStoredBytesLocked(mid)+int64(t.TotalSize) > s.limits().MaxMailboxBytes {
 			return [16]byte{}, nil, 0, &protocol.ProtocolError{Code: protocol.ErrQuotaExceeded, Detail: "mailbox byte quota"}
 		}
 	}
@@ -349,7 +361,7 @@ func (s *MemStore) CreateTransfer(_ context.Context, t *protocol.TransferCreate)
 	if _, err := rand.Read(ticket[:]); err != nil {
 		return [16]byte{}, nil, 0, &protocol.ProtocolError{Code: protocol.ErrStorageUnavailable, Detail: "rand failed"}
 	}
-	exp := uint64(now + protocol.UploadTTLSeconds*1000)
+	exp := uint64(now + s.limits().UploadTTLSeconds*1000)
 	s.transfers[id] = &transferData{
 		mailboxID:          mid,
 		hasMailbox:         hasMailbox,
@@ -437,7 +449,7 @@ func (s *MemStore) PutChunk(_ context.Context, c *protocol.ChunkUpload) (uint32,
 		}
 		return 0, &protocol.ProtocolError{Code: protocol.ErrChunkConflict, Detail: "chunk exists with different bytes"}
 	}
-	if t.hasMailbox && s.mailboxStoredBytesLocked(t.mailboxID)+int64(len(c.Payload)) > protocol.MaxStoredBytesPerMailbox {
+	if t.hasMailbox && s.mailboxStoredBytesLocked(t.mailboxID)+int64(len(c.Payload)) > s.limits().MaxMailboxBytes {
 		return 0, &protocol.ProtocolError{Code: protocol.ErrQuotaExceeded, Detail: "mailbox byte quota"}
 	}
 	t.chunks[c.Index] = append([]byte(nil), c.Payload...)
@@ -456,7 +468,7 @@ func (s *MemStore) PutChunk(_ context.Context, c *protocol.ChunkUpload) (uint32,
 		t.state = TransferUploading
 	}
 	// Slide upload TTL (cap total age at UploadTTLMax).
-	t.expiresAt = now + protocol.UploadTTLSeconds*1000
+	t.expiresAt = now + s.limits().UploadTTLSeconds*1000
 	if max := t.createdAt + protocol.UploadTTLMaxSeconds*1000; t.expiresAt > max {
 		t.expiresAt = max
 	}
@@ -697,7 +709,7 @@ func (s *MemStore) CompleteTransfer(_ context.Context, t *protocol.TransferCompl
 		return false, tr.presentCount, tr.chunkCount, &protocol.ProtocolError{Code: protocol.ErrTransferConflict, Detail: "chunks missing"}
 	}
 	tr.state = TransferComplete
-	tr.expiresAt = now + protocol.CompleteTTLSeconds*1000
+	tr.expiresAt = now + s.limits().FileTTLSeconds*1000
 	return true, tr.presentCount, tr.chunkCount, nil
 }
 

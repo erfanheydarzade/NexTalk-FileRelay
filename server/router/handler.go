@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/erfanheydarzade/NexTalk-FileRelay/protocol"
+	"github.com/erfanheydarzade/NexTalk-FileRelay/server/limits"
 	"github.com/erfanheydarzade/NexTalk-FileRelay/server/storage"
 )
 
@@ -51,6 +52,8 @@ type Config struct {
 	// Enable only behind a reverse proxy that sets/overwrites the header;
 	// otherwise clients can spoof it to dodge rate limits.
 	TrustProxy bool
+	// Dynamic, when set, overrides the per-IP limits live.
+	Dynamic func() limits.Set
 }
 
 // Handler serves the router binary protocol.
@@ -64,6 +67,7 @@ type Handler struct {
 	maxReg  int
 	maxRes  int
 	trust   bool
+	dynamic func() limits.Set
 
 	mu     sync.Mutex
 	regRL  map[string]*rlWindow
@@ -100,6 +104,7 @@ func NewHandler(cfg Config) *Handler {
 		maxReg:  maxReg,
 		maxRes:  maxRes,
 		trust:   cfg.TrustProxy,
+		dynamic: cfg.Dynamic,
 		regRL:   map[string]*rlWindow{},
 		resRL:   map[string]*rlWindow{},
 		replay:  map[[32]byte]int64{},
@@ -288,7 +293,7 @@ func (h *Handler) handleRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now()
-	if !h.allowRL(h.regRL, "reg-ip:"+h.clientIP(r), now, h.maxReg) {
+	if !h.allowRL(h.regRL, "reg-ip:"+h.clientIP(r), now, h.maxRegisters()) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -362,7 +367,7 @@ func (h *Handler) handleResolve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := h.now()
-	if !h.allowRL(h.resRL, "res-ip:"+h.clientIP(r), now, h.maxRes) {
+	if !h.allowRL(h.resRL, "res-ip:"+h.clientIP(r), now, h.maxResolves()) {
 		writeError(w, &protocol.ProtocolError{Code: protocol.ErrRateLimited, Detail: "rate limited", RetryAfter: 60})
 		return
 	}
@@ -477,4 +482,18 @@ func (h *Handler) handleHello(w http.ResponseWriter, r *http.Request) {
 	}
 	body, _ := protocol.MarshalHello(&protocol.Hello{Major: protocol.ProtocolMajor, Minor: protocol.ProtocolMinor, NowMS: uint64(h.now())})
 	writeProto(w, protocol.SchemaHello, body)
+}
+
+func (h *Handler) maxRegisters() int {
+	if h.dynamic != nil {
+		return h.dynamic().Rates.RegistersPerIP
+	}
+	return h.maxReg
+}
+
+func (h *Handler) maxResolves() int {
+	if h.dynamic != nil {
+		return h.dynamic().Rates.ResolvesPerIP
+	}
+	return h.maxRes
 }

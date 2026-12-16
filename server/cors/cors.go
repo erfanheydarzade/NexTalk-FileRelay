@@ -98,7 +98,8 @@ func setCORSHeaders(w http.ResponseWriter, origin string) {
 	setVaryOrigin(h)
 	h.Set("Access-Control-Allow-Origin", origin)
 	h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-FileRelay-Schema")
+	h.Set("Access-Control-Allow-Headers", "Content-Type, Authorization, X-FileRelay-Schema, X-FileRelay-Limits")
+	h.Set("Access-Control-Expose-Headers", "X-FileRelay-Limits, X-FileRelay-Limits-Hash")
 	h.Set("Access-Control-Max-Age", "600")
 }
 
@@ -143,7 +144,7 @@ func Middleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 				if header == "" {
 					continue
 				}
-				if header != "content-type" && header != "authorization" && header != "x-filerelay-schema" {
+				if header != "content-type" && header != "authorization" && header != "x-filerelay-schema" && header != "x-filerelay-limits" {
 					http.Error(w, "preflight header is not allowed", http.StatusForbidden)
 					return
 				}

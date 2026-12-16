@@ -215,6 +215,9 @@ func (b *bridge) onXferCreate(payload []byte) (uint8, []byte) {
 	if err != nil {
 		return opError, errPayload(errTransport, err.Error())
 	}
+	if l, ok := b.limits.get(shardURL); ok && (req.total > uint64(l.MaxFileBytes) || int(req.chunkSize) > l.MaxChunkBytes) {
+		return opError, errPayload(errTransport, fmt.Sprintf("relay limits: file %d bytes, chunk %d bytes", l.MaxFileBytes, l.MaxChunkBytes))
+	}
 	// Shard for the mailbox: resolved above, or the attached/default shard.
 	st, raw, err := b.postBinary(joinURL(shardURL, protocol.RouteTransferCreate), protocol.SchemaTransferCreate, body)
 	if err != nil || st != 200 {
