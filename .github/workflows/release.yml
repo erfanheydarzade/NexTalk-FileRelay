@@ -530,13 +530,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            # The earlier step already proved this is a mutable draft.
-            echo "Reusing existing draft release $TAG."
-            echo "created=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           NOTES_ARGS=()
           if [[ -f dist/CHANGELOG.md ]]; then
             NOTES_ARGS+=(--notes-file dist/CHANGELOG.md)
@@ -544,10 +537,27 @@ jobs:
             NOTES_ARGS+=(--generate-notes)
           fi
 
+          if gh release view "$TAG" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            # The earlier step already proved this is a mutable draft.
+            # Keep its metadata aligned with the current release format.
+            EDIT_ARGS=(--title "NexTalk FileRelay $TAG")
+            if [[ -f dist/CHANGELOG.md ]]; then
+              EDIT_ARGS+=(--notes-file dist/CHANGELOG.md)
+            fi
+            gh release edit "$TAG" \
+              --repo "${GITHUB_REPOSITORY}" \
+              "${EDIT_ARGS[@]}"
+
+            echo "Reusing existing draft release $TAG."
+            echo "created=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
           if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
             echo "Creating draft release for existing tag $TAG."
             gh release create "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
+              --title "NexTalk FileRelay $TAG" \
               --draft \
               --verify-tag \
               "${NOTES_ARGS[@]}"
@@ -555,6 +565,7 @@ jobs:
             echo "Creating draft release $TAG at $RELEASE_SHA."
             gh release create "$TAG" \
               --repo "${GITHUB_REPOSITORY}" \
+              --title "NexTalk FileRelay $TAG" \
               --draft \
               --target "$RELEASE_SHA" \
               "${NOTES_ARGS[@]}"
