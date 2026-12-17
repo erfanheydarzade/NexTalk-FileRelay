@@ -21,7 +21,7 @@ FileRelay never sees plaintext, never holds E2E keys, and never performs NexTalk
 
 ## Prebuilt packages (no build needed)
 
-You don't have to compile anything to use FileRelay from NexTalk. The [**Releases page**](https://github.com/erfanheydarzade/NexTalk-FileRelay/releases/latest) has the ready-made `filerelay` transport packages (`.ntx`), the browser `filerelay-wasm.ntx` demo package, and a SHA-256 checksum file. Download the `.ntx` for your OS/CPU, verify it, and install it:
+You don't have to compile anything to use FileRelay from NexTalk. The [**Releases page**](https://github.com/erfanheydarzade/NexTalk-FileRelay/releases/latest) has the ready-made `filerelay` transport packages (`.ntx`), the browser `filerelay_<version>_browser.ntx` demo package, and a SHA-256 checksum file. Download the `.ntx` for your OS/CPU, verify it, and install it:
 
 ```bash
 nextalk transport install <path-to-downloaded>.ntx --enable
@@ -39,10 +39,11 @@ The **server** (`filerelayd`) is separate from the transport. Build it from sour
 # Build from source
 go build -o filerelayd ./cmd/filerelayd
 
-# Run a demo single-binary deployment (router + shard, one shared store)
+# Run a demo single-binary deployment (router + shard, one shared in-memory store:
+# mailboxes and transfers are lost when the process stops)
 ./filerelayd --addr 127.0.0.1:8080
-# Without --server-secret a fresh secret is generated and printed. Save it:
-# rotating it orphans every mailbox.
+# The first start creates a config file (path is printed; it holds SERVER_SECRET).
+# Back it up: rotating the secret orphans every mailbox.
 
 # Print version info
 ./filerelayd --version
@@ -116,7 +117,7 @@ Build, packaging, the offline two-user scenario and every `xfer-*` command are i
 |---|---|---|
 | `recipient mailbox is not registered on the relay` | The **peer** has no identity mailbox on this server. | They run `transport register-identity` against the **same** server. Check with `transport resolve --to <their-id>`. |
 | Every command fails with `replay attach <id>` | NexTalk replays saved mailboxes on start, and they are stale after the server was reset or `--server-secret` changed. | `transport detach filerelay --mailbox <32-hex>` for each, then register again. |
-| Registered, but nobody can find you after a restart | The server started without `--server-secret`, so it generated a **new** one. Mailbox IDs are `HMAC-SHA256(SERVER_SECRET, pubkey)`, so every old mailbox is orphaned. | Always pass the same `--server-secret`. Save the one it printed the first time. |
+| Registered, but nobody can find you after a restart | The server is using a different `SERVER_SECRET` (a different `--config` file, or a new config created on first start). Mailbox IDs are `HMAC-SHA256` keyed with `SERVER_SECRET` over the pubkey, and the demo server's store is in memory, so a restart also drops existing mailboxes. | Keep the same config file (or `--server-secret`) across restarts, and register again after a restart. |
 | `filerelay transport does not support identity registration` | The installed `filerelay.ntx` is older than your NexTalk core. | Rebuild, package and reinstall the bridge. |
 | Works on one server, not another | Registrations are per server. | Use the same `router_url` on both sides. |
 | Authentication errors | Client and server clocks differ by more than ±30 s. | Fix the system clock. |
@@ -164,7 +165,10 @@ Everything on the wire is raw NanoPack (`Content-Type: application/x-nanopack`),
 |---|---|---|
 | `--addr` | `127.0.0.1:8080` | Listen address |
 | `--public-url` | `http://<addr>` | URL clients (and the NexTalk transport) use to reach the server. It is the shard URL handed out at registration, so it is **required** with a wildcard `--addr` (`0.0.0.0`, `:8080`). |
-| `--server-secret` | generated and printed | 64 hex chars. **Keep it stable**: rotating it orphans every mailbox. |
+| `--server-secret` | from the config file | 64 hex chars; overrides the secret stored in the config file. **Keep it stable**: rotating it orphans every mailbox. |
+| `--config` | per-user config directory | Config file, created on first start. It holds `server_secret`, `admin_key`, `admin_addr` and the limits: back it up. |
+| `--admin-addr` | from the config file (`127.0.0.1:8787`) | Loopback address of the admin panel, or `off`. Print a new one-time login link with `filerelayd admin-link`. |
+| `--cors-origins` | env `FILERELAY_CORS_ORIGINS`, else empty | Comma-separated exact browser origins. Empty allows all origins (no credentials). |
 | `--trust-proxy` | off | Use `X-Forwarded-For` for per-IP rate limits. Only behind a reverse proxy that sets it. |
 | `--print-template` | off | Print `ROUTER_URL` / `SHARD_URL` and exit |
 | `--version` | off | Print version info and exit |
@@ -180,6 +184,7 @@ FileRelay exposes a binary NanoPack HTTP API, not JSON:
 ```
 POST /fr/v1/register        Register with the router, get a mailbox
 POST /fr/v1/resolve         Resolve a pubkey to its mailbox/shard
+POST /fr/v1/hello           Version probe (hello)
 GET  /fr/v1/table           Signed routing table
 POST /fr/v1/send            Send an opaque message envelope
 POST /fr/v1/receive         Receive queued messages (burn-after-read)

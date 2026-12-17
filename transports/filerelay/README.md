@@ -29,7 +29,7 @@ You do **not** need Go to use this transport. Every [GitHub release](https://git
    nextalk transport install <path-to-downloaded>.ntx --enable
    ```
 
-The release also contains `filerelay-wasm.ntx`. That is the browser build, an in-tab loopback demo that never contacts a server. For real use, pick the native package for your OS.
+The release also contains `filerelay_<version>_browser.ntx`. That is the browser build, an in-tab loopback demo that never contacts a server. For real use, pick the native package for your OS.
 
 Build from source only if you want to change the bridge (see [Build & package](#build--package)).
 

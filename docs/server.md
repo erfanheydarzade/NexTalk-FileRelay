@@ -12,8 +12,9 @@ numeric `code`, never on the debug `detail` string.
 ```bash
 # Demo / LAN: single binary, one shared in-memory store, replication 1
 go run ./cmd/filerelayd --addr 127.0.0.1:8080 --server-secret <64hex> --cors-origins "http://127.0.0.1:8000,http://localhost:8000"
-# Without --server-secret a fresh secret is generated and printed.
-# Save it: rotating SERVER_SECRET orphans every mailbox ID.
+# Without --server-secret the secret stored in the config file is used (the file is
+# created on first start, see "Configuration file and admin panel").
+# Back it up: rotating SERVER_SECRET orphans every mailbox ID.
 
 # Flags: --addr (default 127.0.0.1:8080), --public-url (URL clients use;
 # required with a wildcard --addr like 0.0.0.0), --server-secret (64 hex),
