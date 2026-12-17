@@ -29,7 +29,7 @@ You do **not** need Go to use this transport. Every [GitHub release](https://git
    nextalk transport install <path-to-downloaded>.ntx --enable
    ```
 
-The release also contains `filerelay-wasm.ntx`. That is the browser build, an in-tab loopback demo that never contacts a server. For real use, pick the native package for your OS.
+The release's browser asset is `filerelay_{version}_browser.ntx` (the version placeholder is replaced in each release). It contains a WASM entry under the `filerelay` package ID. Unlike the queue-only browser demo used by some transports, NexTalk recognizes this first-party FileRelay package and supplies its trusted `FileRelayHTTPTransport` host implementation for real Router/shard HTTP/NanoPack traffic, including binary file transfers. The WASM payload itself does not receive network imports. The native packages remain available for CLI use.
 
 Build from source only if you want to change the bridge (see [Build & package](#build--package)).
 
