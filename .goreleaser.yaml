@@ -2,11 +2,16 @@
 #
 # Builds the `nextalk-file-relay` CLI for every supported OS/arch, packages each
 # as a .tar.gz (.zip on Windows), generates checksums, and writes a changelog
-# from Conventional-Commit-style commit messages.
+# from GitHub's release-note generator, grouped around merged changes rather than raw commit hashes.
 #
 # Local test run (no publish): goreleaser release --snapshot --clean
 version: 2
 project_name: nextalk-file-relay
+
+# Use GitHub's native release notes so users see merged changes and PR context,
+# not a raw list of commit hashes and merge commits.
+changelog:
+  use: github-native
 
 before:
   hooks:
@@ -59,6 +64,24 @@ archives:
 # download-extract-move. Same naming scheme as the archive above; the
 # native binary extension (.exe on Windows) is appended automatically.
 release:
+  header: |
+    ## About this release
+
+    NexTalk FileRelay provides opaque message delivery and resumable binary transfers.
+    This release includes the FileRelay daemon and the NexTalk client transport
+    packages for native and browser environments.
+  footer: |
+    ## Artifact guide
+
+    - `nextalk-file-relay_<version>_<os>_<arch>`: FileRelay daemon archive (`.tar.gz`, or `.zip` on Windows).
+    - `filerelay-bridge_<version>_<os>_<arch>.ntx`: native NexTalk client transport.
+    - `filerelay_<version>_browser.ntx`: browser transport using NexTalk's trusted host adapter.
+
+    ## Checksums
+
+    Use `nextalk-file-relay_<version>_checksums.txt` for daemon archives and
+    `filerelay-bridge_checksums.txt` for the native and browser `.ntx` bundles.
+
   extra_files:
     - glob: ./dist/nextalk-file-relay_linux_amd64*/nextalk-file-relay
       name_template: nextalk-file-relay_{{ .Version }}_linux_amd64
