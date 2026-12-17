@@ -21,7 +21,7 @@ FileRelay never sees plaintext, never holds E2E keys, and never performs NexTalk
 
 ## Prebuilt packages (no build needed)
 
-You don't have to compile anything to use FileRelay from NexTalk. The [**Releases page**](https://github.com/erfanheydarzade/NexTalk-FileRelay/releases/latest) has the ready-made `filerelay` transport packages (`.ntx`), the browser `filerelay-wasm.ntx` demo package, and a SHA-256 checksum file. Download the `.ntx` for your OS/CPU, verify it, and install it:
+You don't have to compile anything to use FileRelay from NexTalk. The [**Releases page**](https://github.com/erfanheydarzade/NexTalk-FileRelay/releases/latest) has ready-made native `filerelay` transport packages (`.ntx`) for supported OS/CPU targets and a browser package named `filerelay_{version}_browser.ntx`, plus a SHA-256 checksum file. The browser package contains a WASM entry, but NexTalk's trusted host supplies the FileRelay HTTP/NanoPack client for real Router/shard traffic (including file transfers); it is not a loopback-only demo. Download the package for your platform, verify it, and install it:
 
 ```bash
 nextalk transport install <path-to-downloaded>.ntx --enable
