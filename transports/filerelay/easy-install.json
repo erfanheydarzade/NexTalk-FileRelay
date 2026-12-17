@@ -1,0 +1,114 @@
+{
+  "$schema": "https://raw.githubusercontent.com/erfanheydarzade/NexTalk/main/docs/schemas/plugin-installer-v1.schema.json",
+  "spec_version": "1",
+  "plugin": {
+    "id": "filerelay",
+    "name": "FileRelay",
+    "description": "Install the FileRelay courier transport for encrypted messages and resumable binary transfers."
+  },
+  "release": {
+    "provider": "github",
+    "repository": "erfanheydarzade/NexTalk-FileRelay",
+    "tag_prefix": "v",
+    "checksum_asset": "filerelay-bridge_checksums.txt",
+    "attestation": "github-actions"
+  },
+  "artifacts": {
+    "native": {
+      "package_id": "filerelay",
+      "capabilities": [
+        "message",
+        "binary-transfer"
+      ],
+      "permissions": [
+        "network",
+        "storage"
+      ],
+      "assets": {
+        "linux-amd64": "filerelay-bridge_{version}_linux_amd64.ntx",
+        "linux-arm64": "filerelay-bridge_{version}_linux_arm64.ntx",
+        "linux-armv7": "filerelay-bridge_{version}_linux_armv7.ntx",
+        "darwin-amd64": "filerelay-bridge_{version}_darwin_amd64.ntx",
+        "darwin-arm64": "filerelay-bridge_{version}_darwin_arm64.ntx",
+        "windows-amd64": "filerelay-bridge_{version}_windows_amd64.ntx"
+      }
+    },
+    "browser": {
+      "package_id": "filerelay",
+      "asset": "filerelay_{version}_browser.ntx",
+      "runtime": "wasm32",
+      "mode": "host-network",
+      "host_api": 3,
+      "capabilities": [
+        "message",
+        "binary-transfer"
+      ],
+      "permissions": [
+        "network"
+      ],
+      "limitations": [
+        "Network access is implemented by NexTalk's trusted FileRelay host. The plugin WASM module receives no fetch, socket or filesystem imports."
+      ]
+    }
+  },
+  "flows": {
+    "native": {
+      "inputs": [
+        {
+          "id": "router_url",
+          "type": "router-url",
+          "label": "FileRelay Router URL",
+          "required": true,
+          "allow_loopback_http": true
+        }
+      ],
+      "steps": [
+        {
+          "action": "install_disabled",
+          "artifact": "native"
+        },
+        {
+          "action": "set_config",
+          "values": {
+            "router_url": {
+              "input": "router_url"
+            }
+          }
+        },
+        {
+          "action": "enable",
+          "requires_confirmation": true
+        },
+        {
+          "action": "register_identity",
+          "router_input": "router_url"
+        }
+      ]
+    },
+    "browser": {
+      "inputs": [
+        {
+          "id": "router_url",
+          "type": "router-url",
+          "label": "FileRelay Router URL",
+          "required": true,
+          "allow_loopback_http": true
+        }
+      ],
+      "steps": [
+        {
+          "action": "install_disabled",
+          "artifact": "browser"
+        },
+        {
+          "action": "enable",
+          "requires_confirmation": true
+        },
+        {
+          "action": "register_identity",
+          "router_input": "router_url"
+        }
+      ]
+    }
+  }
+}

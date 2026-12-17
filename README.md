@@ -202,7 +202,7 @@ Full request/response schema table, auth requirements and error codes are in [`d
 
 After rebuilding the bridge you must **reinstall** it: it is a separate executable, so a new `nextalk.exe` does not update it.
 
-The extension also has a browser (WebAssembly) package, `filerelay-wasm.ntx`, built by `transports/build-wasm.mjs` with Node alone and attached to every release. Under WASM transport ABI v1 it is an in-tab loopback queue (messages only; the ABI has no network or file-transfer ops). The native bridge is what talks to a relay. Only the extension targets the browser: the router/shard server never runs there. Details in the transport README.
+The extension also has a browser (WebAssembly) package, `filerelay_{version}_browser.ntx`, built by `transports/build-wasm.mjs` with Node alone and attached to every release. Its WASM payload receives only linear memory and the optional `ntx.log` import; NexTalk's trusted browser host supplies the built-in FileRelay HTTP/NanoPack adapter for real messaging and binary transfers. The descriptor cannot grant arbitrary network access to third-party WASM modules. Only the extension targets the browser: the router/shard server never runs there. Details in the [transport README](transports/filerelay/README.md#browser-webassembly-package).
 
 ## Security notes
 

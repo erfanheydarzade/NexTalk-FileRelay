@@ -119,3 +119,35 @@ test('--version stamps the manifest and bad versions are rejected', () => {
 test('an unknown extension name fails instead of silently building nothing', () => {
   assert.notEqual(build('--out', tmp(), 'does-not-exist').status, 0);
 });
+
+
+test('Easy Install v1 descriptor matches native and host-network browser packages', () => {
+  const descriptor = JSON.parse(fs.readFileSync(path.join(transports, 'filerelay', 'easy-install.json'), 'utf8'));
+  const native = JSON.parse(fs.readFileSync(path.join(transports, 'filerelay', 'manifest.json'), 'utf8'));
+  const browser = JSON.parse(fs.readFileSync(path.join(transports, 'filerelay', 'wasm', 'manifest.json'), 'utf8'));
+  assert.equal(descriptor.spec_version, '1');
+  assert.equal(descriptor.release.repository, 'erfanheydarzade/NexTalk-FileRelay');
+  assert.equal(descriptor.release.checksum_asset, 'filerelay-bridge_checksums.txt');
+  assert.equal(descriptor.artifacts.native.package_id, native.id);
+  assert.deepEqual(descriptor.artifacts.native.capabilities, native.capabilities);
+  assert.deepEqual(descriptor.artifacts.native.permissions, native.permissions);
+  assert.equal(descriptor.artifacts.browser.package_id, browser.id);
+  assert.deepEqual(descriptor.artifacts.browser.capabilities, browser.capabilities);
+  assert.deepEqual(descriptor.artifacts.browser.permissions, browser.permissions);
+  assert.equal(descriptor.artifacts.browser.mode, 'host-network');
+  assert.equal(descriptor.artifacts.browser.package_id, 'filerelay');
+  assert.ok(descriptor.artifacts.browser.capabilities.includes('binary-transfer'));
+  assert.ok(descriptor.artifacts.browser.permissions.includes('network'));
+  assert.match(descriptor.artifacts.browser.limitations.join(' '), /trusted FileRelay host/i);
+  assert.deepEqual(Object.keys(descriptor.artifacts.native.assets).sort(), [
+    'darwin-amd64', 'darwin-arm64', 'linux-amd64', 'linux-arm64', 'linux-armv7', 'windows-amd64'
+  ]);
+  for (const target of ['native', 'browser']) {
+    assert.equal(descriptor.flows[target].steps[0].action, 'install_disabled');
+    assert.equal(descriptor.flows[target].steps.at(-1).action, 'register_identity');
+    assert.equal(descriptor.flows[target].steps.find((step) => step.action === 'enable').requires_confirmation, true);
+  }
+  for (const step of [...descriptor.flows.native.steps, ...descriptor.flows.browser.steps]) {
+    assert.ok(['install_disabled', 'set_config', 'enable', 'register_identity'].includes(step.action));
+  }
+});
